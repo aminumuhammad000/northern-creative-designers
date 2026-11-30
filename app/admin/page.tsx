@@ -70,6 +70,8 @@ import {
   RegistrationKey,
   RegistrationSettings,
 } from "@/app/actions/registration-settings";
+import { QrScannerPanel } from "@/components/admin/QrScannerPanel";
+import { HackathonAnnouncementsPanel } from "@/components/admin/HackathonAnnouncementsPanel";
 
 export default function AdminPortalPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -182,7 +184,12 @@ export default function AdminPortalPage() {
       const res = await adminUpdateRegistrationSettingAction(key, nextOpen);
       if (res.success) {
         setRegSettings(res.settings);
+      } else {
+        alert(res.error || "Failed to update registration status.");
       }
+    } catch (err) {
+      console.error("Failed to toggle registration setting:", err);
+      alert("Failed to update registration status. Please try again.");
     } finally {
       setTogglingKey(null);
     }
@@ -316,15 +323,15 @@ export default function AdminPortalPage() {
   };
 
   // Fast-Track Gate Admission Submission
-  const handleFastCheckInSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!checkInInput.trim()) return;
+  const processFastCheckIn = async (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
 
     setIsCheckingIn(true);
     setCheckInStatus({ type: null, message: "" });
 
     try {
-      const res = await fastTrackCheckInAction(checkInInput.trim());
+      const res = await fastTrackCheckInAction(code);
       if (res.success && res.attendee) {
         if (res.status === "already_checked_in") {
           setCheckInStatus({
@@ -375,6 +382,16 @@ export default function AdminPortalPage() {
     } finally {
       setIsCheckingIn(false);
     }
+  };
+
+  const handleFastCheckInSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await processFastCheckIn(checkInInput);
+  };
+
+  const handleQrScan = (scannedCode: string) => {
+    setCheckInInput(scannedCode);
+    void processFastCheckIn(scannedCode);
   };
 
   // Update Exhibitor Status & Booth
@@ -1336,9 +1353,11 @@ export default function AdminPortalPage() {
                   </div>
                   <h3 className="text-xl font-bold text-pine">Venue Admission Fast Check-In</h3>
                   <p className="text-xs text-neutral-500 max-w-md mx-auto">
-                    Type or scan the Attendee Reference Code (e.g. <span className="font-mono text-pine font-bold">NCD26-14GP-1728</span>) or Ticket Token to validate delegates at the door.
+                    Scan the attendee&apos;s Digital Pass QR code or type their Reference Code (e.g. <span className="font-mono text-pine font-bold">NCD26-14GP-1728</span>) or Ticket Token to validate delegates at the door.
                   </p>
                 </div>
+
+                <QrScannerPanel onScan={handleQrScan} isProcessing={isCheckingIn} />
 
                 <form onSubmit={handleFastCheckInSubmit} className="space-y-4">
                   <div className="relative">
@@ -1717,9 +1736,18 @@ export default function AdminPortalPage() {
               {/* Competition Operations Card */}
               <div className="p-6 rounded-2xl bg-white border border-neutral-200/90 shadow-2xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-pine text-spring">
                       Stage Design Sprint
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                        regSettings.hackathon_open
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-red-100 text-red-800"
+                      }`}
+                    >
+                      {regSettings.hackathon_open ? "Registration Open" : "Registration Closed"}
                     </span>
                     <span className="text-xs text-neutral-500">Roots &amp; Vectors 2.0</span>
                   </div>
@@ -1737,18 +1765,23 @@ export default function AdminPortalPage() {
                     className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
                       regSettings.hackathon_open
                         ? "bg-red-600 hover:bg-red-700 text-white"
-                        : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                        : "bg-neutral-800 hover:bg-emerald-600 text-white"
                     }`}
                   >
-                    {regSettings.hackathon_open ? (
+                    {togglingKey === "hackathon_open" ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Updating...</span>
+                      </>
+                    ) : regSettings.hackathon_open ? (
                       <>
                         <Lock className="w-3.5 h-3.5" />
                         <span>Close Registration</span>
                       </>
                     ) : (
                       <>
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>Reopen Registration</span>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Registration Closed · Reopen</span>
                       </>
                     )}
                   </button>
@@ -1894,6 +1927,8 @@ export default function AdminPortalPage() {
                   </div>
                 )}
               </div>
+
+              <HackathonAnnouncementsPanel />
             </div>
           )}
 

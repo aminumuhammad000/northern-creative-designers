@@ -17,15 +17,15 @@ import {
   Target,
   Presentation,
   User,
-  Vote,
   Clock,
-  Share2,
-  Copy,
-  Check,
   Loader2,
   ArrowRight,
-  ShieldCheck,
-  ChevronRight,
+  Megaphone,
+  BarChart3,
+  Award,
+  MessageSquare,
+  Copy,
+  Check,
 } from "lucide-react";
 import { DashboardSidebar, DashboardTopBar } from "@/components/dashboard/DashboardSidebar";
 import {
@@ -34,10 +34,16 @@ import {
   uploadHackathonParticipantPhotoAction,
   setParticipantSessionCookieAction,
   loginHackathonParticipantAction,
+  getHackathonContestantScoresAction,
   HackathonParticipantData,
+  ContestantScoreDetail,
 } from "@/app/actions/hackathon-dashboard";
+import {
+  getHackathonAnnouncementsAction,
+  HackathonAnnouncement,
+} from "@/app/actions/hackathon-announcements";
 
-type TabId = "project" | "profile" | "voting";
+type TabId = "project" | "profile" | "announcements" | "scores";
 
 export default function HackathonParticipantDashboard() {
   const [activeTab, setActiveTab] = useState<TabId>("project");
@@ -47,6 +53,10 @@ export default function HackathonParticipantDashboard() {
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [announcements, setAnnouncements] = useState<HackathonAnnouncement[]>([]);
+  const [myScore, setMyScore] = useState<ContestantScoreDetail | null>(null);
+  const [standings, setStandings] = useState<ContestantScoreDetail[]>([]);
+  const [resultsPublished, setResultsPublished] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -104,11 +114,24 @@ export default function HackathonParticipantDashboard() {
   const loadData = async (identifier?: string) => {
     try {
       setIsLoading(true);
-      const res = await getHackathonParticipantDataAction(identifier);
+      const [res, annRes] = await Promise.all([
+        getHackathonParticipantDataAction(identifier),
+        getHackathonAnnouncementsAction(),
+      ]);
+      if (annRes.success) {
+        setAnnouncements(annRes.announcements);
+      }
       if (res.success && res.participant) {
         setParticipant(res.participant);
         setAllParticipants(res.allParticipants || []);
         setHackathonState(res.hackathonState || null);
+
+        const scoreRes = await getHackathonContestantScoresAction(res.participant.id);
+        if (scoreRes.success) {
+          setMyScore(scoreRes.myScore);
+          setStandings(scoreRes.standings);
+          setResultsPublished(scoreRes.resultsPublished);
+        }
 
         setFormData({
           project_title: res.participant.project_title || "",
@@ -320,7 +343,18 @@ export default function HackathonParticipantDashboard() {
         items={[
           { id: "project", label: "Project & Presentation", icon: Presentation },
           { id: "profile", label: "Profile & Avatar", icon: User },
-          { id: "voting", label: "Stage Voting & Ballot", icon: Vote, badge: participant?.votes ? `${participant.votes}` : undefined },
+          {
+            id: "announcements",
+            label: "Announcements",
+            icon: Megaphone,
+            badge: announcements.length > 0 ? `${announcements.length}` : undefined,
+          },
+          {
+            id: "scores",
+            label: "Scores & Results",
+            icon: BarChart3,
+            badge: myScore && myScore.judge_count > 0 ? `${myScore.avg_jury_score.toFixed(0)}` : undefined,
+          },
         ]}
         activeTab={activeTab}
         onSelectTab={(tabId) => setActiveTab(tabId as TabId)}
@@ -336,7 +370,9 @@ export default function HackathonParticipantDashboard() {
               ? "Project Brief & Stage Presentation"
               : activeTab === "profile"
               ? "Designer Profile & Avatar"
-              : "Live Stage Voting & Public Link"
+              : activeTab === "announcements"
+              ? "Official Hackathon Announcements"
+              : "Jury Scores & Competition Results"
           }
           subtitle={participant?.lead_name || "Hackathon Contestant"}
           onOpenMobile={() => setMobileSidebarOpen(true)}
@@ -725,77 +761,288 @@ export default function HackathonParticipantDashboard() {
             </form>
           )}
 
-          {/* ================= TAB 3: STAGE VOTING & PUBLIC BALLOT ================= */}
-          {activeTab === "voting" && (
+          {/* ================= TAB 3: ANNOUNCEMENTS ================= */}
+          {activeTab === "announcements" && (
             <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 shadow-xs space-y-6">
-                <div className="border-b border-neutral-100 pb-4">
-                  <h3 className="text-lg font-bold text-pine flex items-center gap-2">
-                    <Vote className="w-5 h-5 text-spring" />
-                    Stage Voting Status &amp; Ballot Link
-                  </h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Share your public voting link with peers, attendees, and followers to earn audience ballot votes.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1">
-                    <span className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider">
-                      Audience Votes Received
-                    </span>
-                    <p className="text-2xl font-black text-pine">{participant?.votes || 0}</p>
-                    <span className="text-[11px] text-neutral-600">30% of final weighted score</span>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1">
-                    <span className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider">
-                      Stage Voting Window
-                    </span>
-                    <p className="text-lg font-bold text-pine">
-                      {hackathonState?.is_voting_open ? "Voting is LIVE" : "Window Upcoming"}
+                <div className="border-b border-neutral-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-lg font-bold text-pine flex items-center gap-2">
+                      <Megaphone className="w-5 h-5 text-spring" />
+                      Hackathon Announcements &amp; Briefings
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Official updates, schedule changes, and stage instructions posted by the Hackathon Admin team.
                     </p>
-                    <span className="text-[11px] text-neutral-600">20-minute live voting period</span>
+                  </div>
+                  <span className="text-[11px] font-mono text-neutral-500 bg-neutral-100 px-3 py-1 rounded-full self-start sm:self-auto">
+                    {announcements.length} {announcements.length === 1 ? "Update" : "Updates"}
+                  </span>
+                </div>
+
+                {announcements.length === 0 ? (
+                  <div className="py-12 text-center space-y-2 border border-dashed border-neutral-200 rounded-2xl bg-neutral-50/50">
+                    <Megaphone className="w-8 h-8 text-neutral-300 mx-auto" />
+                    <p className="text-sm font-bold text-pine">No announcements yet</p>
+                    <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                      When the admin posts sprint updates, pitch schedules, or important notices, they will appear here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {announcements.map((ann) => (
+                      <div
+                        key={ann.id}
+                        className={`p-5 rounded-2xl border space-y-2 transition-all ${
+                          ann.priority === "important"
+                            ? "bg-red-50/60 border-red-200"
+                            : ann.priority === "schedule"
+                            ? "bg-amber-50/60 border-amber-200"
+                            : "bg-neutral-50/70 border-neutral-200"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                ann.priority === "important"
+                                  ? "bg-red-100 text-red-800"
+                                  : ann.priority === "schedule"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-pine/10 text-pine"
+                              }`}
+                            >
+                              {ann.priority === "important"
+                                ? "Important"
+                                : ann.priority === "schedule"
+                                ? "Schedule"
+                                : "General"}
+                            </span>
+                            <h4 className="font-bold text-pine text-sm">{ann.title}</h4>
+                          </div>
+                          <span className="text-[11px] font-mono text-neutral-500 flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {new Date(ann.created_at).toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm text-neutral-700 leading-relaxed whitespace-pre-line">
+                          {ann.message}
+                        </p>
+                        <div className="text-[11px] text-neutral-400 font-medium">
+                          Posted by {ann.author}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 4: SCORES & RESULTS ================= */}
+          {activeTab === "scores" && (
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 shadow-xs space-y-6">
+                <div className="border-b border-neutral-100 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-lg font-bold text-pine flex items-center gap-2">
+                      <BarChart3 className="w-5 h-5 text-spring" />
+                      Your Evaluation &amp; Score Breakdown
+                    </h3>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Detailed rubric scores and feedback recorded by the Hackathon Jury and Admin.
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider self-start sm:self-auto ${
+                      resultsPublished
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {resultsPublished ? "Official Results Published" : "Live / Provisional"}
+                  </span>
+                </div>
+
+                {/* Summary Metrics */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1">
+                    <span className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider">
+                      Avg Jury Score
+                    </span>
+                    <p className="text-2xl font-black text-pine">
+                      {myScore ? `${myScore.avg_jury_score.toFixed(1)}` : "0.0"}
+                      <span className="text-xs font-bold text-neutral-400"> / 100</span>
+                    </p>
+                    <span className="text-[11px] text-neutral-600">
+                      70% weight ({myScore?.judge_count || 0} {myScore?.judge_count === 1 ? "judge" : "judges"})
+                    </span>
                   </div>
 
                   <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1">
                     <span className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider">
-                      Judging Evaluation
+                      Audience Score
                     </span>
-                    <p className="text-lg font-bold text-pine">70% Weight</p>
-                    <span className="text-[11px] text-neutral-600">4-rubric jury deliberation</span>
+                    <p className="text-2xl font-black text-pine">
+                      {myScore ? `${myScore.audience_score.toFixed(1)}%` : "0.0%"}
+                    </p>
+                    <span className="text-[11px] text-neutral-600">
+                      30% weight ({myScore?.audience_votes || participant?.votes || 0} votes)
+                    </span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-pine/5 border border-pine/20 space-y-1">
+                    <span className="text-[11px] font-mono text-pine/70 uppercase tracking-wider">
+                      Final Weighted Score
+                    </span>
+                    <p className="text-2xl font-black text-pine">
+                      {myScore ? `${myScore.final_weighted_score.toFixed(2)}` : "0.00"}
+                    </p>
+                    <span className="text-[11px] text-pine/70">Combined 70/30 score</span>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 space-y-1">
+                    <span className="text-[11px] font-mono text-neutral-500 uppercase tracking-wider">
+                      Current Standing
+                    </span>
+                    <p className="text-2xl font-black text-pine">
+                      {myScore && myScore.rank > 0 ? `#${myScore.rank}` : "—"}
+                    </p>
+                    <span className="text-[11px] text-neutral-600">
+                      {myScore?.winner_badge || (myScore?.is_winner ? "Winner" : `of ${standings.length || 1} contestants`)}
+                    </span>
                   </div>
                 </div>
 
-                {/* Shareable Link Box */}
-                {participant && (
-                  <div className="p-5 rounded-2xl bg-neutral-50 border border-neutral-200 space-y-3">
-                    <span className="text-xs font-bold text-pine uppercase tracking-wider block">
-                      Your Official Public Contestant Profile
-                    </span>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={typeof window !== "undefined" ? `${window.location.origin}/hackathon/participants/${participant.id}` : `/hackathon/participants/${participant.id}`}
-                        className="flex-1 h-11 px-3.5 rounded-xl border border-neutral-200 bg-white font-mono text-xs text-neutral-600 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleCopyPublicLink}
-                        className="inline-flex items-center justify-center gap-1.5 h-11 px-5 rounded-xl bg-pine hover:bg-pine-light text-white text-xs font-bold uppercase tracking-wider transition-colors shrink-0"
-                      >
-                        {copiedLink ? <Check className="w-3.5 h-3.5 text-spring" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedLink ? "Copied" : "Copy"}</span>
-                      </button>
-                      <Link
-                        href={`/hackathon/participants/${participant.id}`}
-                        target="_blank"
-                        className="inline-flex items-center justify-center gap-1.5 h-11 px-5 rounded-xl border border-pine text-pine hover:bg-pine/5 text-xs font-bold uppercase tracking-wider transition-colors shrink-0"
-                      >
-                        <span>Visit</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </Link>
+                {/* Judge Rubric Breakdown */}
+                <div className="space-y-3">
+                  <h4 className="text-sm font-bold text-pine flex items-center gap-2">
+                    <Award className="w-4 h-4 text-spring" />
+                    Judge Evaluations
+                  </h4>
+
+                  {!myScore || myScore.scores.length === 0 ? (
+                    <div className="py-10 text-center space-y-2 border border-dashed border-neutral-200 rounded-2xl bg-neutral-50/50">
+                      <BarChart3 className="w-8 h-8 text-neutral-300 mx-auto" />
+                      <p className="text-sm font-bold text-pine">No judge scores recorded yet</p>
+                      <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                        Once judges or admins submit your evaluation, your rubric breakdown and feedback will appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {myScore.scores.map((sc) => (
+                        <div
+                          key={sc.id}
+                          className="p-5 rounded-2xl border border-neutral-200 bg-neutral-50/60 space-y-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200/70 pb-3">
+                            <div>
+                              <span className="font-bold text-pine text-sm">{sc.judge_name}</span>
+                              <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-white border border-neutral-200 text-neutral-600">
+                                {sc.status}
+                              </span>
+                            </div>
+                            <span className="text-base font-black text-pine">
+                              {sc.total_score} <span className="text-xs font-bold text-neutral-400">/ 100</span>
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                            <div className="p-3 rounded-xl bg-white border border-neutral-200/70">
+                              <span className="text-[10px] font-mono text-neutral-500 uppercase block">
+                                Cultural Semiotics
+                              </span>
+                              <span className="font-bold text-pine text-sm">{sc.cultural_semiotics} / 25</span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-white border border-neutral-200/70">
+                              <span className="text-[10px] font-mono text-neutral-500 uppercase block">
+                                Problem &amp; Solution
+                              </span>
+                              <span className="font-bold text-pine text-sm">{sc.problem_solution} / 25</span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-white border border-neutral-200/70">
+                              <span className="text-[10px] font-mono text-neutral-500 uppercase block">
+                                Craft &amp; Execution
+                              </span>
+                              <span className="font-bold text-pine text-sm">{sc.craft_execution} / 25</span>
+                            </div>
+                            <div className="p-3 rounded-xl bg-white border border-neutral-200/70">
+                              <span className="text-[10px] font-mono text-neutral-500 uppercase block">
+                                Presentation
+                              </span>
+                              <span className="font-bold text-pine text-sm">{sc.presentation} / 25</span>
+                            </div>
+                          </div>
+
+                          {sc.feedback && (
+                            <div className="p-3.5 rounded-xl bg-white border border-neutral-200/80 text-xs text-neutral-700 flex items-start gap-2">
+                              <MessageSquare className="w-4 h-4 text-pine/60 flex-shrink-0 mt-0.5" />
+                              <div>
+                                <span className="font-bold text-pine block mb-0.5">Judge Feedback</span>
+                                <p className="leading-relaxed">{sc.feedback}</p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Overall Standings Table */}
+                {standings.length > 0 && (
+                  <div className="space-y-3 pt-2">
+                    <h4 className="text-sm font-bold text-pine flex items-center gap-2">
+                      <Trophy className="w-4 h-4 text-amber-500" />
+                      Contestant Standings
+                    </h4>
+                    <div className="overflow-x-auto rounded-xl border border-neutral-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-500 font-bold uppercase tracking-wider text-[10px]">
+                          <tr>
+                            <th className="py-3 px-4">Rank</th>
+                            <th className="py-3 px-4">Contestant</th>
+                            <th className="py-3 px-4">Project</th>
+                            <th className="py-3 px-4">Jury (70%)</th>
+                            <th className="py-3 px-4">Audience (30%)</th>
+                            <th className="py-3 px-4">Final Score</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100">
+                          {standings.map((item) => {
+                            const isMe = item.team_id === participant?.id;
+                            return (
+                              <tr
+                                key={item.team_id}
+                                className={isMe ? "bg-spring/15 font-semibold" : "bg-white"}
+                              >
+                                <td className="py-3 px-4 font-mono font-bold text-pine">
+                                  #{item.rank}
+                                </td>
+                                <td className="py-3 px-4 text-pine">
+                                  {item.lead_name}
+                                  {isMe && (
+                                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] bg-pine text-spring font-bold">
+                                      You
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 text-neutral-600">{item.project_title}</td>
+                                <td className="py-3 px-4 font-mono text-pine">
+                                  {item.avg_jury_score.toFixed(1)}
+                                </td>
+                                <td className="py-3 px-4 font-mono text-neutral-600">
+                                  {item.audience_score.toFixed(1)}% ({item.audience_votes})
+                                </td>
+                                <td className="py-3 px-4 font-mono font-black text-pine">
+                                  {item.final_weighted_score.toFixed(2)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}

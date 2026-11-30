@@ -54,7 +54,7 @@ export async function uploadPaymentProofAction(base64DataUri: string, fileName?:
 }
 
 export async function submitExhibitorApplicationAction(data: ExhibitorApplicationData) {
-  const settings = getRegistrationSettings()
+  const settings = await getRegistrationSettings()
   if (!settings.exhibitor_open) {
     return {
       success: false,
@@ -292,7 +292,7 @@ async function saveLocalHackathonAndFinalize(params: {
 }
 
 export async function registerHackathonAction(data: HackathonRegistrationData) {
-  const settings = getRegistrationSettings()
+  const settings = await getRegistrationSettings()
   if (!settings.hackathon_open) {
     return {
       success: false,

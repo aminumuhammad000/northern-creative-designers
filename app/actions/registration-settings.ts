@@ -1,6 +1,6 @@
 'use server'
 
-import { revalidatePath } from 'next/cache'
+import { revalidatePath, unstable_noStore as noStore } from 'next/cache'
 import {
   getRegistrationSettings,
   updateRegistrationSetting,
@@ -11,7 +11,8 @@ import {
 export type { RegistrationKey, RegistrationSettings }
 
 export async function getRegistrationSettingsAction(): Promise<RegistrationSettings> {
-  return getRegistrationSettings()
+  noStore()
+  return await getRegistrationSettings()
 }
 
 export async function adminUpdateRegistrationSettingAction(
@@ -19,7 +20,7 @@ export async function adminUpdateRegistrationSettingAction(
   isOpen: boolean
 ): Promise<{ success: boolean; settings: RegistrationSettings; error?: string }> {
   try {
-    const settings = updateRegistrationSetting(key, isOpen)
+    const settings = await updateRegistrationSetting(key, isOpen)
     revalidatePath('/register')
     revalidatePath('/hackathon/register')
     revalidatePath('/exhibitors/apply')
@@ -29,7 +30,7 @@ export async function adminUpdateRegistrationSettingAction(
   } catch (err: unknown) {
     return {
       success: false,
-      settings: getRegistrationSettings(),
+      settings: await getRegistrationSettings(),
       error: err instanceof Error ? err.message : 'Failed to update registration setting.',
     }
   }

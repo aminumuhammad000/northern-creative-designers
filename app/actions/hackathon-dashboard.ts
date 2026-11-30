@@ -913,11 +913,180 @@ export async function saveJudgeEvaluationAction(
     })
 
     revalidatePath('/dashboard/judge')
+    revalidatePath('/dashboard/hackathon')
     return result
   } catch (err: unknown) {
     return {
       success: false,
       error: err instanceof Error ? err.message : 'Failed to record judge score.',
+    }
+  }
+}
+
+export interface ContestantScoreDetail {
+  team_id: string
+  team_name: string
+  lead_name: string
+  track: string
+  project_title: string
+  status: string
+  is_winner: boolean
+  winner_badge?: string | null
+  judge_count: number
+  avg_jury_score: number
+  audience_votes: number
+  audience_score: number
+  final_weighted_score: number
+  rank: number
+  scores: Array<{
+    id: string
+    judge_name: string
+    cultural_semiotics: number
+    problem_solution: number
+    craft_execution: number
+    presentation: number
+    total_score: number
+    feedback?: string | null
+    status: string
+    updated_at?: string | null
+  }>
+}
+
+export async function getHackathonContestantScoresAction(teamId?: string): Promise<{
+  success: boolean
+  myScore: ContestantScoreDetail | null
+  standings: ContestantScoreDetail[]
+  resultsPublished: boolean
+  totalVotes: number
+}> {
+  try {
+    const { state: hackathonState } = await getHackathonPublicStateAction()
+    const resultsPublished = Boolean(hackathonState?.results_published)
+
+    const computeSummaries = (
+      rawTeams: Array<any>,
+      rawVotes: Array<{ team_id: string }>,
+      rawScores: Array<any>
+    ): { standings: ContestantScoreDetail[]; totalVotes: number } => {
+      const totalVotes = rawVotes.length
+      const voteMap: Record<string, number> = {}
+      rawVotes.forEach((v) => {
+        voteMap[v.team_id] = (voteMap[v.team_id] || 0) + 1
+      })
+
+      const scoresByTeam: Record<string, Array<any>> = {}
+      rawScores.forEach((s) => {
+        if (!scoresByTeam[s.team_id]) scoresByTeam[s.team_id] = []
+        scoresByTeam[s.team_id].push(s)
+      })
+
+      const list: ContestantScoreDetail[] = rawTeams.map((t) => {
+        const teamScores = scoresByTeam[t.id] || []
+        const judgeCount = teamScores.length
+        const avgJuryScore =
+          judgeCount > 0
+            ? Number(
+                (
+                  teamScores.reduce((acc: number, s: any) => acc + Number(s.total_score || 0), 0) /
+                  judgeCount
+                ).toFixed(2)
+              )
+            : 0
+
+        const audienceVotes = voteMap[t.id] || 0
+        const audienceScore =
+          totalVotes > 0 ? Number(((audienceVotes / totalVotes) * 100).toFixed(2)) : 0
+        const finalWeightedScore = Number((avgJuryScore * 0.7 + audienceScore * 0.3).toFixed(2))
+
+        return {
+          team_id: t.id,
+          team_name: t.team_name || t.lead_name,
+          lead_name: t.lead_name,
+          track: t.track || 'General',
+          project_title: t.project_title || 'Untitled Concept',
+          status: t.status || 'applied',
+          is_winner: Boolean(t.is_winner || t.status === 'winner'),
+          winner_badge: t.winner_badge || null,
+          judge_count: judgeCount,
+          avg_jury_score: avgJuryScore,
+          audience_votes: audienceVotes,
+          audience_score: audienceScore,
+          final_weighted_score: finalWeightedScore,
+          rank: 0,
+          scores: teamScores.map((s: any) => ({
+            id: s.id,
+            judge_name: s.judge_name,
+            cultural_semiotics: Number(s.cultural_semiotics || 0),
+            problem_solution: Number(s.problem_solution || 0),
+            craft_execution: Number(s.craft_execution || 0),
+            presentation: Number(s.presentation || 0),
+            total_score: Number(s.total_score || 0),
+            feedback: s.feedback || null,
+            status: s.status || 'draft',
+            updated_at: s.updated_at || s.created_at || null,
+          })),
+        }
+      })
+
+      list.sort(
+        (a, b) =>
+          b.final_weighted_score - a.final_weighted_score ||
+          b.avg_jury_score - a.avg_jury_score ||
+          b.audience_votes - a.audience_votes
+      )
+      list.forEach((item, idx) => {
+        item.rank = idx + 1
+      })
+
+      return { standings: list, totalVotes }
+    }
+
+    if (isLocalDevMode()) {
+      const store = getLocalStore()
+      const { standings, totalVotes } = computeSummaries(
+        store.hackathon_teams || [],
+        store.hackathon_votes || [],
+        store.hackathon_jury_scores || []
+      )
+      const myScore = teamId ? standings.find((s) => s.team_id === teamId) || null : null
+      return { success: true, myScore, standings, resultsPublished, totalVotes }
+    }
+
+    const adminSupabase = createAdminClient()
+    const [
+      { data: teamsData },
+      { data: votesData },
+      { data: scoresData },
+    ] = await Promise.all([
+      adminSupabase
+        .from('hackathon_teams')
+        .select('id, team_name, lead_name, track, project_title, status, is_winner, winner_badge')
+        .eq('hackathon_id', hackathonState.id),
+      adminSupabase
+        .from('hackathon_votes')
+        .select('team_id')
+        .eq('hackathon_id', hackathonState.id),
+      adminSupabase
+        .from('hackathon_jury_scores')
+        .select('*')
+        .eq('hackathon_id', hackathonState.id),
+    ])
+
+    const { standings, totalVotes } = computeSummaries(
+      teamsData || [],
+      votesData || [],
+      scoresData || []
+    )
+    const myScore = teamId ? standings.find((s) => s.team_id === teamId) || null : null
+    return { success: true, myScore, standings, resultsPublished, totalVotes }
+  } catch (err) {
+    console.warn('[Hackathon Scores] Error loading contestant scores:', err)
+    return {
+      success: false,
+      myScore: null,
+      standings: [],
+      resultsPublished: false,
+      totalVotes: 0,
     }
   }
 }

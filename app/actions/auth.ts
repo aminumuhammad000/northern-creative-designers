@@ -32,7 +32,7 @@ export interface RegistrationData {
 }
 
 export async function registerAttendeeAction(data: RegistrationData) {
-  const settings = getRegistrationSettings()
+  const settings = await getRegistrationSettings()
   if (!settings.attendee_open) {
     return {
       success: false,

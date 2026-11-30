@@ -66,6 +66,13 @@ export default async function HackathonPage() {
           {/* Action CTAs */}
           <div className="flex flex-col sm:flex-row lg:flex-col gap-3 flex-shrink-0 w-full lg:w-72">
             <Link
+              href="/hackathon/register"
+              className="w-full py-3.5 px-6 rounded-full bg-white hover:bg-neutral-100 text-pine font-black text-xs uppercase tracking-wider text-center transition-all shadow-md"
+            >
+              Register to Compete →
+            </Link>
+
+            <Link
               href="/hackathon/vote"
               className="w-full py-3.5 px-6 rounded-full text-center text-xs font-black uppercase tracking-wider transition-all shadow-md bg-spring hover:bg-[#02b25b] text-[#063B18]"
             >
@@ -84,13 +91,6 @@ export default async function HackathonPage() {
               className="w-full py-3 px-6 rounded-full border border-white/30 text-white hover:bg-white/10 font-bold text-xs uppercase tracking-wider text-center transition-all shadow-2xs"
             >
               Meet the Finalists
-            </Link>
-
-            <Link
-              href="/hackathon/register"
-              className="w-full py-3 px-6 rounded-full border border-white/30 text-white hover:bg-white hover:text-pine font-bold text-xs uppercase tracking-wider text-center transition-all shadow-2xs"
-            >
-              Register to Compete →
             </Link>
 
             <Link
