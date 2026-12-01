@@ -39,6 +39,7 @@ import {
   SlidersHorizontal,
   Unlock,
   Trash2,
+  Award,
 } from "lucide-react";
 import {
   getAdminFullDataAction,
@@ -72,6 +73,7 @@ import {
 } from "@/app/actions/registration-settings";
 import { QrScannerPanel } from "@/components/admin/QrScannerPanel";
 import { HackathonAnnouncementsPanel } from "@/components/admin/HackathonAnnouncementsPanel";
+import { HackathonScoringPanel } from "@/components/admin/HackathonScoringPanel";
 
 export default function AdminPortalPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -81,7 +83,7 @@ export default function AdminPortalPage() {
   const [isLoadingAuth, setIsLoadingAuth] = useState(false);
   const [authError, setAuthError] = useState("");
 
-  const [activeTab, setActiveTab] = useState<"attendees" | "checkin" | "email" | "exhibitors" | "hackathon" | "controls">("attendees");
+  const [activeTab, setActiveTab] = useState<"attendees" | "checkin" | "email" | "exhibitors" | "hackathon" | "scoring" | "controls">("attendees");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -898,6 +900,21 @@ export default function AdminPortalPage() {
 
           <button
             onClick={() => {
+              setActiveTab("scoring");
+              setMobileSidebarOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl font-bold text-xs transition-all text-left ${
+              activeTab === "scoring"
+                ? "bg-spring text-navy shadow-sm"
+                : "text-white/80 hover:text-white hover:bg-white/10"
+            }`}
+          >
+            <Award className="w-4 h-4 flex-shrink-0" />
+            <span className="flex-1 truncate">Participant Scoring</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab("controls");
               setMobileSidebarOpen(false);
             }}
@@ -964,6 +981,7 @@ export default function AdminPortalPage() {
               {activeTab === "email" && "Official Email Communications Desk"}
               {activeTab === "exhibitors" && "Marketplace & Exhibitor Management"}
               {activeTab === "hackathon" && "Live Stage Design Sprint Teams"}
+              {activeTab === "scoring" && "Hackathon Participant Scoring & Results"}
               {activeTab === "controls" && "Registration Access Controls"}
             </h1>
           </div>
@@ -1930,6 +1948,16 @@ export default function AdminPortalPage() {
 
               <HackathonAnnouncementsPanel />
             </div>
+          )}
+
+          {/* TAB 5B: PARTICIPANT SCORING */}
+          {activeTab === "scoring" && (
+            <HackathonScoringPanel
+              teams={hackathonTeams}
+              hackathonId={hackathonState?.id || ""}
+              resultsPublished={Boolean(hackathonState?.results_published)}
+              onUpdated={fetchFullData}
+            />
           )}
 
           {/* TAB 6: REGISTRATION ACCESS CONTROLS */}

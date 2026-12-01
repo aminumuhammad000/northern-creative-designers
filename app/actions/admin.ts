@@ -452,6 +452,9 @@ export async function updateExhibitorAction(
         saveLocalStore(store)
       }
       revalidatePath('/admin')
+      revalidatePath('/hackathon/participants')
+      revalidatePath('/hackathon/vote')
+      revalidatePath('/hackathon/leaderboard')
       return { success: true }
     }
 
@@ -503,6 +506,9 @@ export async function updateHackathonTeamAction(
         saveLocalStore(store)
       }
       revalidatePath('/admin')
+      revalidatePath('/hackathon/participants')
+      revalidatePath('/hackathon/vote')
+      revalidatePath('/hackathon/leaderboard')
       return { success: true }
     }
 

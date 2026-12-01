@@ -228,7 +228,15 @@ export default function HackathonLeaderboardPage() {
 
         {/* Projector Leaderboard Big Rows */}
         <div className="my-auto py-8 space-y-4 max-w-6xl mx-auto w-full">
-          {filteredLeaderboard.map((item, idx) => {
+          {filteredLeaderboard.length === 0 ? (
+            <div className="p-12 rounded-3xl border border-white/10 bg-white/5 text-center space-y-2">
+              <p className="text-xl font-bold text-white">No Shortlisted Finalists Yet</p>
+              <p className="text-sm text-white/60">
+                Contestants will appear on the live leaderboard once shortlisted by the admin.
+              </p>
+            </div>
+          ) : (
+            filteredLeaderboard.map((item, idx) => {
             const isFirst = item.rank === 1;
             return (
               <div
@@ -312,7 +320,8 @@ export default function HackathonLeaderboardPage() {
                 </div>
               </div>
             );
-          })}
+            })
+          )}
         </div>
 
         {/* Bottom Projector Footer */}
@@ -456,7 +465,18 @@ export default function HackathonLeaderboardPage() {
         {/* Leaderboard Table / Cards */}
         <div className="bg-white rounded-3xl border border-neutral-border shadow-xs overflow-hidden">
           <div className="divide-y divide-neutral-100">
-            {filteredLeaderboard.map((item) => {
+            {filteredLeaderboard.length === 0 ? (
+              <div className="p-10 sm:p-14 text-center space-y-2">
+                <Trophy className="w-10 h-10 text-neutral-300 mx-auto mb-2" />
+                <p className="text-base sm:text-lg font-bold text-pine">
+                  No Shortlisted Finalists Yet
+                </p>
+                <p className="text-xs sm:text-sm text-navy/70 max-w-md mx-auto">
+                  Registered hackathon participants will only appear on the leaderboard after they have been shortlisted by an admin.
+                </p>
+              </div>
+            ) : (
+              filteredLeaderboard.map((item) => {
               const isTop = item.rank <= 3;
 
               return (
@@ -552,7 +572,8 @@ export default function HackathonLeaderboardPage() {
                   </div>
                 </div>
               );
-            })}
+              })
+            )}
           </div>
         </div>
 

@@ -294,9 +294,13 @@ export default function ParticipantsDirectoryPage() {
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center bg-white rounded-3xl border border-neutral-border space-y-3">
             <Users2 className="w-12 h-12 text-neutral-300 mx-auto" />
-            <h4 className="font-bold text-pine text-lg">No finalists found</h4>
+            <h4 className="font-bold text-pine text-lg">
+              {finalists.length === 0 ? "No shortlisted finalists yet" : "No finalists found"}
+            </h4>
             <p className="text-xs text-navy/70">
-              Try adjusting your track filter or search query.
+              {finalists.length === 0
+                ? "Registered hackathon participants will appear here once shortlisted by the admin."
+                : "Try adjusting your track filter or search query."}
             </p>
           </div>
         ) : (

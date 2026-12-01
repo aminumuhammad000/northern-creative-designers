@@ -160,7 +160,9 @@ function VotingContent() {
     );
   }
 
-  const isVotingOpen = Boolean(state?.is_voting_open && remainingSeconds > 0);
+  const isVotingOpen = Boolean(
+    state?.is_voting_open && (!state?.voting_ends_at || remainingSeconds > 0)
+  );
   const hasVoted = Boolean(state?.has_voted_team_id);
   const votedCandidate = finalists.find((f) => f.id === state?.has_voted_team_id);
 
@@ -316,7 +318,41 @@ function VotingContent() {
           </div>
         )}
 
-        {/* Finalist Voting Cards */}
+        {/* Finalist Voting Cards or Closed Notice */}
+        {!isVotingOpen ? (
+          <div className="p-8 sm:p-12 rounded-3xl bg-white border border-neutral-border shadow-xs text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
+              <Clock className="w-8 h-8" />
+            </div>
+            <div className="space-y-2 max-w-lg mx-auto">
+              <h3 className="text-2xl font-black text-pine tracking-tight">
+                {state?.status === "upcoming"
+                  ? "Live Voting Has Not Opened Yet"
+                  : "Live Voting Is Closed"}
+              </h3>
+              <p className="text-xs sm:text-sm text-navy/70 leading-relaxed">
+                {state?.status === "upcoming"
+                  ? "The live audience ballot will open here once the Technical Desk starts the voting window after the stage pitches."
+                  : "The live audience voting window has been closed. Ballots are no longer accepted on this page."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <Link
+                href="/hackathon/leaderboard"
+                className="px-6 py-3 rounded-full bg-pine hover:bg-[#042810] text-white font-bold text-xs uppercase tracking-wider transition-colors"
+              >
+                View Live Leaderboard
+              </Link>
+              <Link
+                href="/hackathon/participants"
+                className="px-6 py-3 rounded-full border border-neutral-border hover:bg-neutral-sand text-pine font-bold text-xs uppercase tracking-wider transition-colors"
+              >
+                Browse Finalists
+              </Link>
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-200 pb-3">
             <div>
@@ -486,10 +522,12 @@ function VotingContent() {
             </span>
           </div>
         </section>
+        </>
+        )}
       </div>
 
       {/* Confirmation Modal */}
-      {showConfirmModal && selectedCandidate && (
+      {isVotingOpen && showConfirmModal && selectedCandidate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="relative w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-neutral-border space-y-5 text-center">
             <button

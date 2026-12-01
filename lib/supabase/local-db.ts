@@ -135,6 +135,9 @@ export interface LocalHackathon {
   title: string
   status: string
   results_published?: boolean
+  voting_duration_minutes?: number
+  voting_starts_at?: string | null
+  voting_ends_at?: string | null
 }
 
 export interface LocalStoreData {

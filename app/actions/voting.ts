@@ -9,12 +9,34 @@ import {
   getLocalStore,
   saveLocalStore,
   castLocalHackathonVote,
+  saveLocalJuryScore,
 } from '@/lib/supabase/local-db'
 import { isDatabaseConnectionError } from '@/lib/supabase/errors'
 
 // -----------------------------------------------------------------------------
 // Type Definitions
 // -----------------------------------------------------------------------------
+const SHORTLISTED_STATUSES = ['shortlisted', 'stage_finalist', 'winner'] as const
+
+function isShortlistedStatus(status?: string | null): boolean {
+  return Boolean(status && (SHORTLISTED_STATUSES as readonly string[]).includes(status))
+}
+
+function computeVotingTiming(hackathon?: {
+  status?: string | null
+  voting_ends_at?: string | null
+} | null): { isVotingOpen: boolean; remainingSeconds: number } {
+  if (!hackathon || hackathon.status !== 'voting') {
+    return { isVotingOpen: false, remainingSeconds: 0 }
+  }
+  const now = Date.now()
+  const votingEndsAt = hackathon.voting_ends_at ? new Date(hackathon.voting_ends_at).getTime() : 0
+  const isTimerActive = votingEndsAt > now
+  const isVotingOpen = votingEndsAt === 0 || votingEndsAt > now
+  const remainingSeconds = isTimerActive ? Math.max(0, Math.floor((votingEndsAt - now) / 1000)) : 0
+  return { isVotingOpen, remainingSeconds }
+}
+
 export interface FinalistCandidate {
   id: string
   hackathon_id: string
@@ -291,19 +313,20 @@ export async function getHackathonPublicStateAction(): Promise<{
       const userVote = store.hackathon_votes?.find(
         (v) => v.hackathon_id === hackathon?.id && v.voter_token === voterToken
       )
+      const { isVotingOpen, remainingSeconds } = computeVotingTiming(hackathon)
       return {
         success: true,
         state: {
           id: hackathon?.id || 'a0000000-0000-0000-0000-000000000001',
           title: hackathon?.title || 'Northern Design Hackathon 2.0',
-          status: (hackathon?.status as any) || 'active',
+          status: (hackathon?.status as any) || 'upcoming',
           sprint_duration_minutes: 120,
-          voting_duration_minutes: 20,
-          voting_starts_at: null,
-          voting_ends_at: null,
-          is_voting_open: true,
-          remaining_seconds: 0,
-          results_published: Boolean(hackathon?.results_published ?? true),
+          voting_duration_minutes: hackathon?.voting_duration_minutes || 20,
+          voting_starts_at: hackathon?.voting_starts_at ?? null,
+          voting_ends_at: hackathon?.voting_ends_at ?? null,
+          is_voting_open: isVotingOpen,
+          remaining_seconds: remainingSeconds,
+          results_published: Boolean(hackathon?.results_published ?? false),
           total_votes: totalVotes,
           has_voted_team_id: userVote?.team_id || null,
           voter_token: voterToken,
@@ -368,13 +391,19 @@ export async function getHackathonPublicStateAction(): Promise<{
       const store = getLocalStore()
       const hackathon = store.hackathons?.[0]
       const voterToken = await getOrCreateVoterToken()
+      const { isVotingOpen, remainingSeconds } = computeVotingTiming(hackathon)
       return {
         success: true,
         state: {
           ...DEFAULT_PUBLIC_STATE,
           id: hackathon?.id || 'a0000000-0000-0000-0000-000000000001',
           title: hackathon?.title || 'Northern Design Hackathon 2.0',
-          is_voting_open: true,
+          status: (hackathon?.status as any) || 'upcoming',
+          voting_starts_at: hackathon?.voting_starts_at ?? null,
+          voting_ends_at: hackathon?.voting_ends_at ?? null,
+          is_voting_open: isVotingOpen,
+          remaining_seconds: remainingSeconds,
+          results_published: Boolean(hackathon?.results_published ?? false),
           voter_token: voterToken,
         },
       }
@@ -412,6 +441,9 @@ export async function getHackathonFinalistsAction(options?: {
       })
 
       let teams = [...(store.hackathon_teams || [])]
+      if (!options?.includeAllStatuses) {
+        teams = teams.filter((t) => isShortlistedStatus(t.status))
+      }
       if (options?.track && options.track !== 'all') {
         const trackKey = options.track.toLowerCase()
         teams = teams.filter((t) => t.track.toLowerCase().includes(trackKey))
@@ -482,7 +514,7 @@ export async function getHackathonFinalistsAction(options?: {
       .eq('hackathon_id', hackathon.id)
 
     if (!options?.includeAllStatuses) {
-      query = query.in('status', ['stage_finalist', 'winner'])
+      query = query.in('status', [...SHORTLISTED_STATUSES])
     }
 
     const [{ data: teamsData, error: tErr }, { data: votesData, error: vErr }] =
@@ -566,7 +598,10 @@ export async function getHackathonFinalistsAction(options?: {
   } catch (err: unknown) {
     if (isDatabaseConnectionError(err)) {
       const store = getLocalStore()
-      const finalists: FinalistCandidate[] = (store.hackathon_teams || []).map((t, idx) => ({
+      const rawTeams = options?.includeAllStatuses
+        ? store.hackathon_teams || []
+        : (store.hackathon_teams || []).filter((t) => isShortlistedStatus(t.status))
+      const finalists: FinalistCandidate[] = rawTeams.map((t, idx) => ({
         id: t.id,
         hackathon_id: t.hackathon_id || 'a0000000-0000-0000-0000-000000000001',
         team_name: t.team_name,
@@ -621,8 +656,8 @@ export async function getFinalistProfileByIdAction(id: string): Promise<{
     if (isLocalDevMode()) {
       const store = getLocalStore()
       const team = store.hackathon_teams?.find((t) => t.id === id)
-      if (!team) {
-        return { success: false, error: 'Participant profile not found in database.' }
+      if (!team || !isShortlistedStatus(team.status)) {
+        return { success: false, error: 'Participant profile not found or not yet shortlisted.' }
       }
       const voterToken = await getOrCreateVoterToken()
       const userVote = store.hackathon_votes?.find((v) => v.voter_token === voterToken)
@@ -655,17 +690,18 @@ export async function getFinalistProfileByIdAction(id: string): Promise<{
         percentage,
       }
       const hackathon = store.hackathons?.[0]
+      const { isVotingOpen, remainingSeconds } = computeVotingTiming(hackathon)
       const hackathonState: HackathonPublicState = {
         id: hackathon?.id || 'a0000000-0000-0000-0000-000000000001',
         title: hackathon?.title || 'Northern Design Hackathon 2.0',
-        status: (hackathon?.status as any) || 'active',
+        status: (hackathon?.status as any) || 'upcoming',
         sprint_duration_minutes: 120,
-        voting_duration_minutes: 20,
-        voting_starts_at: null,
-        voting_ends_at: null,
-        is_voting_open: true,
-        remaining_seconds: 0,
-        results_published: Boolean(hackathon?.results_published ?? true),
+        voting_duration_minutes: hackathon?.voting_duration_minutes || 20,
+        voting_starts_at: hackathon?.voting_starts_at ?? null,
+        voting_ends_at: hackathon?.voting_ends_at ?? null,
+        is_voting_open: isVotingOpen,
+        remaining_seconds: remainingSeconds,
+        results_published: Boolean(hackathon?.results_published ?? false),
         total_votes: total,
         has_voted_team_id: userVote?.team_id || null,
         voter_token: voterToken,
@@ -674,7 +710,7 @@ export async function getFinalistProfileByIdAction(id: string): Promise<{
         success: true,
         candidate,
         finalist: candidate,
-        isVotingOpen: true,
+        isVotingOpen,
         hasVotedForThis: userVote?.team_id === team.id,
         hasVotedTeamId: userVote?.team_id || null,
         hackathonState,
@@ -688,8 +724,8 @@ export async function getFinalistProfileByIdAction(id: string): Promise<{
       .maybeSingle()
 
     if (tErr) throw tErr
-    if (!team) {
-      return { success: false, error: 'Participant profile not found in database.' }
+    if (!team || !isShortlistedStatus(team.status)) {
+      return { success: false, error: 'Participant profile not found or not yet shortlisted.' }
     }
 
     const voterToken = await getOrCreateVoterToken()
@@ -811,7 +847,25 @@ export async function castPublicVoteAction(teamId: string): Promise<{
 
     if (isLocalDevMode()) {
       const store = getLocalStore()
-      const hackathonId = store.hackathons?.[0]?.id || 'a0000000-0000-0000-0000-000000000001'
+      const hackathon = store.hackathons?.[0]
+      const hackathonId = hackathon?.id || 'a0000000-0000-0000-0000-000000000001'
+      const { isVotingOpen } = computeVotingTiming(hackathon)
+      if (!isVotingOpen) {
+        return {
+          success: false,
+          error:
+            hackathon?.status === 'upcoming'
+              ? 'Voting has not yet opened for Northern Design Hackathon 2.0.'
+              : 'The live voting window has officially closed. No further ballots can be accepted.',
+        }
+      }
+      const contestant = store.hackathon_teams?.find((t) => t.id === teamId)
+      if (!contestant || !isShortlistedStatus(contestant.status)) {
+        return {
+          success: false,
+          error: 'Selected contestant is not an active finalist eligible for public votes.',
+        }
+      }
       castLocalHackathonVote(hackathonId, teamId, voterToken)
       const teamVotes = store.hackathon_votes?.filter((v) => v.team_id === teamId).length || 0
       revalidatePath('/hackathon')
@@ -858,7 +912,7 @@ export async function castPublicVoteAction(teamId: string): Promise<{
     if (!contestant || contestant.hackathon_id !== hackathon.id) {
       return { success: false, error: 'Selected contestant was not found in this hackathon.' }
     }
-    if (contestant.status !== 'stage_finalist' && contestant.status !== 'winner') {
+    if (!isShortlistedStatus(contestant.status)) {
       return { success: false, error: 'Selected contestant is not an active finalist eligible for public votes.' }
     }
 
@@ -980,14 +1034,32 @@ export async function getLiveLeaderboardAction(): Promise<{
   try {
     if (isLocalDevMode()) {
       const store = getLocalStore()
+      const hackathon = store.hackathons?.[0]
+      const resultsPublished = Boolean(hackathon?.results_published ?? false)
       const totalVotes = store.hackathon_votes?.length || 0
       const voteCounts: Record<string, number> = {}
       store.hackathon_votes?.forEach((v) => {
         voteCounts[v.team_id] = (voteCounts[v.team_id] || 0) + 1
       })
-      const leaderboard: LeaderboardEntry[] = (store.hackathon_teams || []).map((t, idx) => {
+      const juryMap = new Map<string, number[]>()
+      ;(store.hackathon_jury_scores || []).forEach((s) => {
+        const arr = juryMap.get(s.team_id) || []
+        arr.push(Number(s.total_score) || 0)
+        juryMap.set(s.team_id, arr)
+      })
+      const shortlistedTeams = (store.hackathon_teams || []).filter((t) =>
+        isShortlistedStatus(t.status)
+      )
+      const leaderboard: LeaderboardEntry[] = shortlistedTeams.map((t, idx) => {
         const votes = voteCounts[t.id] || 0
         const percentage = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0
+        const audienceScore = totalVotes > 0 ? Number(((votes / totalVotes) * 100).toFixed(1)) : 0
+        const scores = juryMap.get(t.id) || []
+        const avgJuryScore =
+          scores.length > 0
+            ? Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1))
+            : 0
+        const finalScore = Number((avgJuryScore * 0.7 + audienceScore * 0.3).toFixed(1))
         return {
           rank: idx + 1,
           id: t.id,
@@ -1001,21 +1073,37 @@ export async function getLiveLeaderboardAction(): Promise<{
           percentage,
           is_winner: Boolean(t.is_winner),
           winner_badge: t.winner_badge || null,
+          jury_score: resultsPublished ? avgJuryScore : undefined,
+          audience_score: resultsPublished ? audienceScore : undefined,
+          final_score: resultsPublished ? finalScore : undefined,
         }
       })
-      leaderboard.sort((a, b) => b.votes - a.votes)
+      if (resultsPublished) {
+        leaderboard.sort((a, b) => {
+          if ((b.final_score || 0) !== (a.final_score || 0)) {
+            return (b.final_score || 0) - (a.final_score || 0)
+          }
+          if ((b.jury_score || 0) !== (a.jury_score || 0)) {
+            return (b.jury_score || 0) - (a.jury_score || 0)
+          }
+          return b.votes - a.votes
+        })
+      } else {
+        leaderboard.sort((a, b) => b.votes - a.votes)
+      }
       leaderboard.forEach((entry, idx) => {
         entry.rank = idx + 1
       })
+      const { isVotingOpen, remainingSeconds } = computeVotingTiming(hackathon)
       return {
         success: true,
         leaderboard,
         totalVotes,
-        votingStatus: 'voting',
-        isVotingOpen: true,
-        votingEndsAt: null,
-        remainingSeconds: 0,
-        resultsPublished: true,
+        votingStatus: hackathon?.status || 'upcoming',
+        isVotingOpen,
+        votingEndsAt: hackathon?.voting_ends_at ?? null,
+        remainingSeconds,
+        resultsPublished,
         lastUpdated: new Date().toLocaleTimeString(),
       }
     }
@@ -1052,7 +1140,7 @@ export async function getLiveLeaderboardAction(): Promise<{
         .from('hackathon_teams')
         .select('*')
         .eq('hackathon_id', hackathon.id)
-        .in('status', ['stage_finalist', 'winner']),
+        .in('status', [...SHORTLISTED_STATUSES]),
       adminSupabase
         .from('hackathon_votes')
         .select('team_id')
@@ -1176,15 +1264,30 @@ export async function adminSetVotingStatusAction(
     if (isLocalDevMode()) {
       const store = getLocalStore()
       if (store.hackathons && store.hackathons[0]) {
+        const now = new Date()
         store.hackathons[0].status = status
+        store.hackathons[0].voting_duration_minutes = durationMinutes
+        if (status === 'voting') {
+          const endsAt = new Date(now.getTime() + durationMinutes * 60 * 1000)
+          store.hackathons[0].voting_starts_at = now.toISOString()
+          store.hackathons[0].voting_ends_at = endsAt.toISOString()
+        } else {
+          store.hackathons[0].voting_starts_at = null
+          store.hackathons[0].voting_ends_at = null
+        }
         saveLocalStore(store)
       }
       revalidatePath('/hackathon')
       revalidatePath('/hackathon/vote')
+      revalidatePath('/hackathon/leaderboard')
+      revalidatePath('/hackathon/participants')
       revalidatePath('/admin')
       return {
         success: true,
-        message: status === 'voting' ? 'Live voting window opened.' : 'Voting status updated.',
+        message:
+          status === 'voting'
+            ? `Live voting window opened for ${durationMinutes} minutes.`
+            : 'Live voting window closed.',
       }
     }
 
@@ -1204,7 +1307,7 @@ export async function adminSetVotingStatusAction(
       const endsAt = new Date(now.getTime() + durationMinutes * 60 * 1000)
       updatePayload.voting_starts_at = now.toISOString()
       updatePayload.voting_ends_at = endsAt.toISOString()
-    } else if (status === 'upcoming') {
+    } else {
       updatePayload.voting_starts_at = null
       updatePayload.voting_ends_at = null
     }
@@ -1395,8 +1498,6 @@ export async function adminSaveJuryScoreAction(
   input: JuryScoreInput
 ): Promise<{ success: boolean; message?: string; totalScore?: number; error?: string }> {
   try {
-    const adminSupabase = createAdminClient()
-
     // Validate and clamp each rubric criterion (0-25)
     const cultural = Math.min(25, Math.max(0, Number(input.cultural_semiotics) || 0))
     const problem = Math.min(25, Math.max(0, Number(input.problem_solution) || 0))
@@ -1409,11 +1510,51 @@ export async function adminSaveJuryScoreAction(
       return { success: false, error: 'Judge name is required.' }
     }
 
+    if (isLocalDevMode()) {
+      const store = getLocalStore()
+      const hackathonId =
+        input.hackathon_id || store.hackathons?.[0]?.id || 'h0000000-0000-0000-0000-000000000001'
+      saveLocalJuryScore({
+        hackathon_id: hackathonId,
+        team_id: input.team_id,
+        judge_name: judgeName,
+        judge_email: input.judge_email?.trim() || undefined,
+        cultural_semiotics: cultural,
+        problem_solution: problem,
+        craft_execution: craft,
+        presentation,
+        total_score: totalScore,
+        feedback: input.feedback?.trim() || undefined,
+        status: input.status || 'locked',
+      })
+
+      revalidatePath('/admin')
+      revalidatePath('/hackathon/leaderboard')
+      revalidatePath('/dashboard/hackathon')
+      revalidatePath('/dashboard/judge')
+
+      return {
+        success: true,
+        message: `Evaluation recorded for ${judgeName}: ${totalScore}/100 total score.`,
+        totalScore,
+      }
+    }
+
+    const adminSupabase = createAdminClient()
+    let hackathonId = input.hackathon_id
+    if (!hackathonId) {
+      const hackathon = await getActiveOrLatestHackathon(adminSupabase)
+      if (!hackathon) {
+        return { success: false, error: 'No active hackathon event found.' }
+      }
+      hackathonId = hackathon.id
+    }
+
     const { error: upsertErr } = await adminSupabase
       .from('hackathon_jury_scores')
       .upsert(
         {
-          hackathon_id: input.hackathon_id,
+          hackathon_id: hackathonId,
           team_id: input.team_id,
           judge_name: judgeName,
           judge_email: input.judge_email?.trim() || null,
@@ -1432,7 +1573,7 @@ export async function adminSaveJuryScoreAction(
     if (upsertErr) throw upsertErr
 
     // Audit log
-    await logAudit(adminSupabase, input.hackathon_id, 'save_jury_score', judgeName, {
+    await logAudit(adminSupabase, hackathonId, 'save_jury_score', judgeName, {
       team_id: input.team_id,
       total_score: totalScore,
       criteria: { cultural, problem, craft, presentation },
@@ -1440,6 +1581,8 @@ export async function adminSaveJuryScoreAction(
 
     revalidatePath('/admin')
     revalidatePath('/hackathon/leaderboard')
+    revalidatePath('/dashboard/hackathon')
+    revalidatePath('/dashboard/judge')
 
     return {
       success: true,
@@ -1466,6 +1609,90 @@ export async function adminGetJuryAndWeightedResultsAction(): Promise<{
   error?: string
 }> {
   try {
+    if (isLocalDevMode()) {
+      const store = getLocalStore()
+      const hackathon = store.hackathons?.[0]
+      const rawTeams = store.hackathon_teams || []
+      const rawVotes = store.hackathon_votes || []
+      const rawScores = store.hackathon_jury_scores || []
+      const totalVotes = rawVotes.length
+
+      const voteMap = new Map<string, number>()
+      rawVotes.forEach((v) => voteMap.set(v.team_id, (voteMap.get(v.team_id) || 0) + 1))
+
+      const scoreMap = new Map<string, typeof rawScores>()
+      rawScores.forEach((s) => {
+        const arr = scoreMap.get(s.team_id) || []
+        arr.push(s)
+        scoreMap.set(s.team_id, arr)
+      })
+
+      const summaries: JuryTeamSummary[] = rawTeams.map((t) => {
+        const teamScores = scoreMap.get(t.id) || []
+        const judgeCount = teamScores.length
+        const avgJuryScore =
+          judgeCount > 0
+            ? Number(
+                (
+                  teamScores.reduce((acc, curr) => acc + (Number(curr.total_score) || 0), 0) /
+                  judgeCount
+                ).toFixed(2)
+              )
+            : 0
+        const audienceVotes = voteMap.get(t.id) || 0
+        const audienceScore =
+          totalVotes > 0 ? Number(((audienceVotes / totalVotes) * 100).toFixed(2)) : 0
+        const finalWeightedScore = Number((avgJuryScore * 0.7 + audienceScore * 0.3).toFixed(2))
+
+        return {
+          team_id: t.id,
+          team_name: t.team_name,
+          lead_name: t.lead_name,
+          track: t.track,
+          project_title: t.project_title || t.team_name,
+          avatar_url: t.avatar_url || '/images/community/ncd_class_training.jpg',
+          avg_jury_score: avgJuryScore,
+          judge_count: judgeCount,
+          audience_votes: audienceVotes,
+          audience_score: audienceScore,
+          final_weighted_score: finalWeightedScore,
+          rank: 1,
+          is_winner: Boolean(t.is_winner),
+          scores: teamScores.map((s) => ({
+            id: s.id,
+            judge_name: s.judge_name,
+            cultural_semiotics: Number(s.cultural_semiotics || 0),
+            problem_solution: Number(s.problem_solution || 0),
+            craft_execution: Number(s.craft_execution || 0),
+            presentation: Number(s.presentation || 0),
+            total_score: Number(s.total_score || 0),
+            feedback: s.feedback || null,
+            status: s.status || 'final',
+          })),
+        }
+      })
+
+      summaries.sort((a, b) => {
+        if (b.final_weighted_score !== a.final_weighted_score) {
+          return b.final_weighted_score - a.final_weighted_score
+        }
+        if (b.avg_jury_score !== a.avg_jury_score) {
+          return b.avg_jury_score - a.avg_jury_score
+        }
+        return b.audience_votes - a.audience_votes
+      })
+      summaries.forEach((s, idx) => {
+        s.rank = idx + 1
+      })
+
+      return {
+        success: true,
+        summaries,
+        totalVotes,
+        resultsPublished: Boolean(hackathon?.results_published ?? false),
+      }
+    }
+
     const adminSupabase = createAdminClient()
     const hackathon = await getActiveOrLatestHackathon(adminSupabase)
     if (!hackathon) {
@@ -1481,7 +1708,7 @@ export async function adminGetJuryAndWeightedResultsAction(): Promise<{
         .from('hackathon_teams')
         .select('*')
         .eq('hackathon_id', hackathon.id)
-        .in('status', ['stage_finalist', 'winner']),
+        .in('status', [...SHORTLISTED_STATUSES]),
       adminSupabase
         .from('hackathon_votes')
         .select('team_id')
@@ -1599,6 +1826,51 @@ export async function adminPublishOfficialResultsAction(
   publish: boolean
 ): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
+    if (isLocalDevMode()) {
+      const store = getLocalStore()
+      if (store.hackathons && store.hackathons[0]) {
+        store.hackathons[0].results_published = publish
+      }
+      if (publish) {
+        const resultsRes = await adminGetJuryAndWeightedResultsAction()
+        if (resultsRes.success && resultsRes.summaries.length > 0) {
+          for (const item of resultsRes.summaries) {
+            const team = store.hackathon_teams?.find((t) => t.id === item.team_id)
+            if (team) {
+              const isWinner = item.rank <= 3
+              team.is_winner = isWinner
+              team.winner_badge =
+                item.rank === 1
+                  ? 'Grand Champion 1st Place'
+                  : item.rank === 2
+                  ? 'First Runner-Up 2nd Place'
+                  : item.rank === 3
+                  ? 'Second Runner-Up 3rd Place'
+                  : null
+            }
+          }
+        }
+      } else {
+        ;(store.hackathon_teams || []).forEach((t) => {
+          t.is_winner = false
+          t.winner_badge = null
+        })
+      }
+      saveLocalStore(store)
+      revalidatePath('/hackathon')
+      revalidatePath('/hackathon/vote')
+      revalidatePath('/hackathon/leaderboard')
+      revalidatePath('/hackathon/participants')
+      revalidatePath('/dashboard/hackathon')
+      revalidatePath('/admin')
+      return {
+        success: true,
+        message: publish
+          ? 'Official hackathon results and rankings are now published to the public leaderboard.'
+          : 'Official hackathon results have been unpublished. Rankings are now confidential.',
+      }
+    }
+
     const adminSupabase = createAdminClient()
     const hackathon = await getActiveOrLatestHackathon(adminSupabase)
     if (!hackathon) {
